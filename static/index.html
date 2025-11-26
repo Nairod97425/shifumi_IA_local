@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Shifumi AI - Local Secure</title>
+    <style>
+        body { font-family: sans-serif; background: #222; color: #fff; text-align: center; }
+        .container { position: relative; width: 640px; margin: 0 auto; }
+        video, canvas { width: 100%; border-radius: 8px; transform: scaleX(-1); } /* Miroir */
+        canvas { position: absolute; top: 0; left: 0; }
+        .ui-layer { position: absolute; top: 20px; width: 100%; z-index: 10; text-shadow: 2px 2px 4px #000; }
+        #status { font-size: 2em; font-weight: bold; color: #00e676; }
+        button { padding: 10px 20px; font-size: 1.2em; cursor: pointer; background: #6200ea; color: white; border: none; border-radius: 5px; margin-top: 10px;}
+        button:disabled { background: #555; cursor: wait; }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <div class="ui-layer">
+            <h1>Shifumi AI <small>(Local Privacy)</small></h1>
+            <div id="status">Chargement du modèle...</div>
+            <button id="playBtn" disabled>JOUER</button>
+            <p id="result"></p>
+        </div>
+        <video id="webcam" autoplay playsinline></video>
+        <canvas id="output_canvas"></canvas>
+    </div>
+
+    <script type="module">
+        import { GestureRecognizer, FilesetResolver, DrawingUtils } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3";
+
+        const video = document.getElementById("webcam");
+        const canvas = document.getElementById("output_canvas");
+        const ctx = canvas.getContext("2d");
+        const statusDiv = document.getElementById("status");
+        const resultDiv = document.getElementById("result");
+        const btn = document.getElementById("playBtn");
+
+        let gestureRecognizer;
+        let lastVideoTime = -1;
+        let gameActive = false;
+
+        // Configuration du modèle IA
+        const createGestureRecognizer = async () => {
+            const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm");
+            gestureRecognizer = await GestureRecognizer.createFromOptions(vision, {
+                baseOptions: {
+                    modelAssetPath: "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
+                    delegate: "GPU" // Accélération graphique
+                },
+                runningMode: "VIDEO"
+            });
+            statusDiv.innerText = "IA Prête. Cliquez pour jouer.";
+            btn.disabled = false;
+        };
+
+        // Gestion de la Webcam
+        const enableCam = async () => {
+            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+            video.srcObject = stream;
+            video.addEventListener("loadeddata", predictWebcam);
+        };
+
+        // Boucle de prédiction
+        async function predictWebcam() {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+
+            if (gestureRecognizer && video.currentTime !== lastVideoTime) {
+                lastVideoTime = video.currentTime;
+                const results = gestureRecognizer.recognizeForVideo(video, Date.now());
+
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                
+                // Visualisation des points de la main (Debug visuel)
+                if (results.landmarks) {
+                    const drawingUtils = new DrawingUtils(ctx);
+                    for (const landmarks of results.landmarks) {
+                        drawingUtils.drawConnectors(landmarks, GestureRecognizer.HAND_CONNECTIONS, {color: "#00FF00", lineWidth: 2});
+                        drawingUtils.drawLandmarks(landmarks, {color: "#FF0000", radius: 3});
+                    }
+                }
+
+                // Logique Jeu
+                if (gameActive && results.gestures.length > 0) {
+                    const category = results.gestures[0][0].categoryName;
+                    // Mapping : Closed_Fist=Pierre, Open_Palm=Feuille, Victory=Ciseaux
+                    if(["Closed_Fist", "Open_Palm", "Victory"].includes(category)){
+                        finishGame(category);
+                    }
+                }
+            }
+            requestAnimationFrame(predictWebcam);
+        }
+
+        function finishGame(playerMoveRaw) {
+            gameActive = false;
+            const moves = { "Closed_Fist": "Pierre ✊", "Open_Palm": "Feuille ✋", "Victory": "Ciseaux ✌️" };
+            const playerMove = moves[playerMoveRaw];
+            
+            // Choix IA aléatoire (simple JS, pas besoin de ML pour ça)
+            const aiOptions = Object.values(moves);
+            const aiMove = aiOptions[Math.floor(Math.random() * aiOptions.length)];
+
+            // Résultat
+            let msg = `Toi: ${playerMove} vs IA: ${aiMove}. `;
+            if (playerMove === aiMove) msg += "ÉGALITÉ !";
+            else if (
+                (playerMove.includes("Pierre") && aiMove.includes("Ciseaux")) ||
+                (playerMove.includes("Feuille") && aiMove.includes("Pierre")) ||
+                (playerMove.includes("Ciseaux") && aiMove.includes("Feuille"))
+            ) msg += "GAGNÉ ! 🎉";
+            else msg += "PERDU... 🤖";
+
+            statusDiv.innerText = msg;
+            btn.style.display = "inline-block";
+        }
+
+        btn.addEventListener("click", () => {
+            if(!video.srcObject) enableCam();
+            gameActive = true;
+            statusDiv.innerText = "Montrez votre main !";
+            btn.style.display = "none";
+        });
+
+        createGestureRecognizer();
+    </script>
+</body>
+</html>
